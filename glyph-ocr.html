@@ -1,0 +1,535 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Glyph — read text from any image</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/tesseract.js/5.1.1/tesseract.min.js"></script>
+<style>
+  :root{
+    --bg:#E7EBF0;
+    --panel:#FFFFFF;
+    --ink:#0E1B2E;
+    --ink-soft:#2A3A52;
+    --muted:#6A788D;
+    --line:#D6DCE5;
+    --line-strong:#C2CAD6;
+    --amber:#E8932B;
+    --amber-glow:rgba(232,147,43,.55);
+    --amber-soft:rgba(232,147,43,.12);
+    --teal:#138A7C;
+    --teal-soft:rgba(19,138,124,.12);
+    --shadow:0 1px 2px rgba(14,27,46,.06), 0 12px 30px rgba(14,27,46,.08);
+    --radius:14px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{
+    font-family:"Space Grotesk",system-ui,sans-serif;
+    background:
+      radial-gradient(1200px 600px at 80% -10%, #EEF2F7, transparent),
+      var(--bg);
+    color:var(--ink);
+    min-height:100vh;
+    -webkit-font-smoothing:antialiased;
+  }
+
+  /* ---------- header ---------- */
+  .topbar{
+    display:flex;align-items:center;justify-content:space-between;gap:20px;
+    padding:22px clamp(18px,4vw,44px);
+    max-width:1240px;margin:0 auto;
+  }
+  .brand{display:flex;align-items:center;gap:13px;min-width:0}
+  .mark{
+    width:42px;height:42px;flex:none;
+    border:1px solid var(--line-strong);border-radius:11px;
+    background:var(--panel);box-shadow:var(--shadow);
+    display:grid;place-items:center;
+  }
+  .brand h1{
+    font-size:21px;font-weight:700;letter-spacing:-.02em;margin:0;line-height:1;
+  }
+  .brand p{
+    margin:3px 0 0;font-size:12.5px;color:var(--muted);
+    letter-spacing:.01em;
+  }
+  .badge{
+    font-family:"JetBrains Mono",monospace;font-size:11px;font-weight:500;
+    color:var(--ink-soft);background:var(--panel);
+    border:1px solid var(--line);border-radius:999px;
+    padding:7px 13px;letter-spacing:.04em;white-space:nowrap;
+  }
+  .badge b{color:var(--amber);font-weight:500}
+
+  /* ---------- workspace ---------- */
+  .workspace{
+    max-width:1240px;margin:0 auto;
+    padding:6px clamp(18px,4vw,44px) 40px;
+    display:grid;grid-template-columns:1fr 1fr;gap:22px;
+    align-items:stretch;
+  }
+  .panel{
+    background:var(--panel);border:1px solid var(--line);
+    border-radius:var(--radius);box-shadow:var(--shadow);
+    display:flex;flex-direction:column;min-height:520px;overflow:hidden;
+  }
+  .panel__head{
+    display:flex;align-items:center;justify-content:space-between;gap:12px;
+    padding:15px 18px;border-bottom:1px solid var(--line);
+  }
+  .panel__title{
+    display:flex;align-items:center;gap:9px;
+    font-family:"JetBrains Mono",monospace;font-size:11.5px;font-weight:500;
+    letter-spacing:.12em;text-transform:uppercase;color:var(--muted);
+  }
+  .dot{width:7px;height:7px;border-radius:50%;background:var(--line-strong)}
+  .dot.live{background:var(--amber);box-shadow:0 0 0 4px var(--amber-soft)}
+
+  /* ---------- input panel ---------- */
+  .stage{flex:1;position:relative;display:flex;padding:18px}
+  .dropzone{
+    flex:1;border:1.5px dashed var(--line-strong);border-radius:11px;
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:14px;text-align:center;padding:30px;cursor:pointer;
+    transition:border-color .18s,background .18s,transform .18s;
+    color:var(--muted);
+  }
+  .dropzone:hover{border-color:var(--amber);background:var(--amber-soft)}
+  .dropzone.drag{border-color:var(--amber);background:var(--amber-soft);transform:scale(.992)}
+  .dropzone svg{width:46px;height:46px;color:var(--ink-soft);opacity:.7}
+  .dropzone .big{font-size:16px;font-weight:600;color:var(--ink)}
+  .dropzone .sub{font-size:13px;max-width:240px;line-height:1.5}
+  .kbd{
+    font-family:"JetBrains Mono",monospace;font-size:11px;
+    border:1px solid var(--line-strong);border-radius:6px;
+    padding:2px 6px;color:var(--ink-soft);background:#fff;
+  }
+
+  .preview{
+    flex:1;position:relative;border-radius:11px;overflow:hidden;
+    background:
+      linear-gradient(45deg,#eef1f5 25%,transparent 25%,transparent 75%,#eef1f5 75%) 0 0/22px 22px,
+      linear-gradient(45deg,#eef1f5 25%,#fff 25%,#fff 75%,#eef1f5 75%) 11px 11px/22px 22px;
+    display:none;align-items:center;justify-content:center;
+  }
+  .preview.show{display:flex}
+  .preview img{max-width:100%;max-height:100%;display:block}
+
+  /* scan overlay */
+  .scan{position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .25s}
+  .stage.scanning .scan{opacity:1}
+  .scan::before{content:"";position:absolute;inset:0;background:rgba(14,27,46,.22)}
+  .beam{
+    position:absolute;left:0;right:0;top:0;height:3px;
+    background:linear-gradient(90deg,transparent,var(--amber),transparent);
+    box-shadow:0 0 16px 3px var(--amber-glow);
+    animation:sweep 1.9s cubic-bezier(.45,.05,.55,.95) infinite;
+  }
+  .beam::after{
+    content:"";position:absolute;left:0;right:0;top:-46px;height:46px;
+    background:linear-gradient(to bottom,transparent,var(--amber-soft));
+  }
+  @keyframes sweep{0%{top:-2px}50%{top:calc(100% - 1px)}100%{top:-2px}}
+
+  .panel__foot{
+    display:flex;align-items:center;gap:12px;
+    padding:14px 18px;border-top:1px solid var(--line);
+  }
+  .filemeta{
+    font-family:"JetBrains Mono",monospace;font-size:11.5px;color:var(--muted);
+    overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0;
+  }
+  select{
+    font-family:"Space Grotesk",sans-serif;font-size:13px;font-weight:500;
+    color:var(--ink);background:var(--panel);
+    border:1px solid var(--line-strong);border-radius:9px;
+    padding:8px 30px 8px 11px;cursor:pointer;appearance:none;
+    background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'><path d='M2 4l4 4 4-4' fill='none' stroke='%236A788D' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+    background-repeat:no-repeat;background-position:right 10px center;
+  }
+
+  /* buttons */
+  .btn{
+    font-family:"Space Grotesk",sans-serif;font-size:13.5px;font-weight:600;
+    border-radius:9px;padding:9px 15px;cursor:pointer;border:1px solid transparent;
+    display:inline-flex;align-items:center;gap:7px;transition:filter .15s,background .15s,border-color .15s;
+    white-space:nowrap;
+  }
+  .btn svg{width:15px;height:15px}
+  .btn--primary{background:var(--ink);color:#fff}
+  .btn--primary:hover{filter:brightness(1.18)}
+  .btn--ghost{background:transparent;color:var(--ink-soft);border-color:var(--line-strong)}
+  .btn--ghost:hover{background:#F2F4F8}
+  .btn:disabled{opacity:.4;cursor:not-allowed;filter:none}
+
+  /* ---------- output panel ---------- */
+  .chip{
+    font-family:"JetBrains Mono",monospace;font-size:11px;font-weight:500;
+    padding:5px 10px;border-radius:999px;letter-spacing:.03em;
+    border:1px solid var(--line);color:var(--muted);background:#F7F9FB;
+  }
+  .chip.good{color:var(--teal);background:var(--teal-soft);border-color:transparent}
+  .chip.mid{color:var(--amber);background:var(--amber-soft);border-color:transparent}
+
+  .progress{
+    height:2px;background:var(--line);position:relative;overflow:hidden;
+  }
+  .progress > i{
+    position:absolute;left:0;top:0;bottom:0;width:0%;
+    background:var(--amber);transition:width .25s ease;
+  }
+  .status{
+    font-family:"JetBrains Mono",monospace;font-size:11.5px;color:var(--muted);
+    padding:10px 18px;border-bottom:1px solid var(--line);min-height:38px;
+    display:flex;align-items:center;gap:8px;
+  }
+  .status.error{color:#C2453B}
+  .spin{width:12px;height:12px;border:2px solid var(--line-strong);border-top-color:var(--amber);border-radius:50%;animation:rot .7s linear infinite;flex:none}
+  @keyframes rot{to{transform:rotate(360deg)}}
+
+  textarea#out{
+    flex:1;width:100%;resize:none;border:0;outline:0;
+    padding:20px;font-family:"JetBrains Mono",monospace;font-size:13.5px;
+    line-height:1.7;color:var(--ink);background:transparent;
+  }
+  textarea#out::placeholder{color:#AEB8C6}
+
+  .counts{
+    font-family:"JetBrains Mono",monospace;font-size:11.5px;color:var(--muted);
+    flex:1;letter-spacing:.02em;
+  }
+
+  .toast{
+    position:fixed;left:50%;bottom:26px;transform:translate(-50%,20px);
+    background:var(--ink);color:#fff;font-size:13px;font-weight:500;
+    padding:11px 18px;border-radius:10px;box-shadow:var(--shadow);
+    opacity:0;pointer-events:none;transition:opacity .2s,transform .2s;z-index:50;
+  }
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+
+  footer{
+    text-align:center;font-size:12px;color:var(--muted);
+    padding:0 20px 34px;line-height:1.6;
+  }
+  footer a{color:var(--ink-soft)}
+
+  @media (max-width:860px){
+    .workspace{grid-template-columns:1fr}
+    .panel{min-height:auto}
+    .panel--input .stage{min-height:320px}
+    .panel--output textarea#out{min-height:300px}
+    .badge{display:none}
+  }
+  @media (prefers-reduced-motion:reduce){
+    .beam{animation:none;top:0;height:100%;background:var(--amber-soft);box-shadow:none}
+    .beam::after{display:none}
+    .spin{animation:none}
+  }
+  :focus-visible{outline:2px solid var(--amber);outline-offset:2px;border-radius:6px}
+</style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="mark" aria-hidden="true">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+          <path d="M6 4h12M12 4v16M9 20h6" stroke="#0E1B2E" stroke-width="1.7" stroke-linecap="round"/>
+          <rect x="3" y="10.4" width="18" height="3.2" rx="1.2" fill="#E8932B"/>
+        </svg>
+      </span>
+      <div>
+        <h1>Glyph</h1>
+        <p>Pull editable text out of any image.</p>
+      </div>
+    </div>
+    <span class="badge">runs <b>in your browser</b> · no upload</span>
+  </header>
+
+  <main class="workspace">
+    <!-- INPUT -->
+    <section class="panel panel--input">
+      <div class="panel__head">
+        <span class="panel__title"><span class="dot" id="inDot"></span>Source image</span>
+      </div>
+
+      <div class="stage" id="stage">
+        <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Add an image to read">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="18" height="18" rx="2.5"/>
+            <path d="M3 15l4.5-4.5a2 2 0 0 1 2.8 0L17 17"/>
+            <circle cx="8.5" cy="8.5" r="1.6"/>
+          </svg>
+          <span class="big">Drop an image here</span>
+          <span class="sub">Photos, scans, screenshots — anything with text. Or <span class="kbd">paste</span> from your clipboard.</span>
+          <span class="btn btn--ghost" style="margin-top:4px">Browse files</span>
+        </div>
+
+        <div class="preview" id="preview">
+          <img id="previewImg" alt="Image to read" />
+        </div>
+
+        <div class="scan" aria-hidden="true"><span class="beam"></span></div>
+      </div>
+
+      <div class="panel__foot">
+        <span class="filemeta" id="filemeta">No image selected</span>
+        <select id="lang" title="Recognition language">
+          <option value="eng" selected>English</option>
+          <option value="spa">Spanish</option>
+          <option value="fra">French</option>
+          <option value="deu">German</option>
+          <option value="ita">Italian</option>
+          <option value="por">Portuguese</option>
+          <option value="nld">Dutch</option>
+          <option value="rus">Russian</option>
+          <option value="chi_sim">Chinese (Simp.)</option>
+          <option value="jpn">Japanese</option>
+          <option value="kor">Korean</option>
+          <option value="ara">Arabic</option>
+          <option value="hin">Hindi</option>
+          <option value="msa">Malay</option>
+        </select>
+        <button class="btn btn--primary" id="runBtn" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+          Read text
+        </button>
+      </div>
+    </section>
+
+    <!-- OUTPUT -->
+    <section class="panel panel--output">
+      <div class="panel__head">
+        <span class="panel__title"><span class="dot" id="outDot"></span>Recognized text</span>
+        <span class="chip" id="conf">awaiting input</span>
+      </div>
+      <div class="progress"><i id="bar"></i></div>
+      <div class="status" id="status">Add an image to begin.</div>
+      <textarea id="out" placeholder="Recognized text appears here — fully editable before you copy or save." spellcheck="false"></textarea>
+      <div class="panel__foot">
+        <span class="counts" id="counts">0 words · 0 characters</span>
+        <button class="btn btn--ghost" id="copyBtn" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15V5a2 2 0 0 1 2-2h10"/></svg>
+          Copy
+        </button>
+        <button class="btn btn--ghost" id="dlBtn" disabled>
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v11m0 0l-4-4m4 4l4-4M5 19h14"/></svg>
+          .txt
+        </button>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    Glyph recognizes text with Tesseract — everything happens locally on your device.<br>
+    First read in a new language downloads a small language model, then it's cached.
+  </footer>
+
+  <div class="toast" id="toast"></div>
+
+<script>
+(function(){
+  "use strict";
+  const $ = s => document.querySelector(s);
+
+  const dropzone = $("#dropzone"),
+        stage    = $("#stage"),
+        preview  = $("#preview"),
+        previewImg = $("#previewImg"),
+        filemeta = $("#filemeta"),
+        langSel  = $("#lang"),
+        runBtn   = $("#runBtn"),
+        out      = $("#out"),
+        bar      = $("#bar"),
+        statusEl = $("#status"),
+        confEl   = $("#conf"),
+        countsEl = $("#counts"),
+        copyBtn  = $("#copyBtn"),
+        dlBtn    = $("#dlBtn"),
+        inDot    = $("#inDot"),
+        outDot   = $("#outDot"),
+        toast    = $("#toast");
+
+  let blob = null;       // current image blob/file
+  let url = null;        // object URL
+  let busy = false;
+
+  const fileInput = document.createElement("input");
+  fileInput.type = "file";
+  fileInput.accept = "image/*";
+  fileInput.style.display = "none";
+  document.body.appendChild(fileInput);
+
+  function flash(msg){
+    toast.textContent = msg;
+    toast.classList.add("show");
+    clearTimeout(flash._t);
+    flash._t = setTimeout(()=>toast.classList.remove("show"), 1900);
+  }
+
+  function setStatus(text, isError){
+    statusEl.classList.toggle("error", !!isError);
+    statusEl.innerHTML = "";
+    if(busy && !isError){
+      const s = document.createElement("span"); s.className="spin";
+      statusEl.appendChild(s);
+    }
+    statusEl.appendChild(document.createTextNode(text));
+  }
+
+  function setImage(file){
+    if(!file || !file.type || file.type.indexOf("image") !== 0){
+      flash("That's not an image file.");
+      return;
+    }
+    if(url) URL.revokeObjectURL(url);
+    blob = file;
+    url = URL.createObjectURL(file);
+    previewImg.src = url;
+    preview.classList.add("show");
+    dropzone.style.display = "none";
+    const kb = (file.size/1024);
+    const size = kb > 1024 ? (kb/1024).toFixed(1)+" MB" : Math.round(kb)+" KB";
+    filemeta.textContent = (file.name || "pasted-image.png") + "  ·  " + size;
+    runBtn.disabled = false;
+    inDot.classList.add("live");
+    run(); // auto-read on load
+  }
+
+  function updateCounts(){
+    const t = out.value;
+    const words = t.trim() ? t.trim().split(/\s+/).length : 0;
+    countsEl.textContent = words + (words===1?" word":" words") + " · " + t.length + " characters";
+    const has = t.trim().length > 0;
+    copyBtn.disabled = !has;
+    dlBtn.disabled = !has;
+  }
+
+  function setConfidence(c){
+    if(c == null){ confEl.textContent="awaiting input"; confEl.className="chip"; return; }
+    const v = Math.round(c);
+    confEl.textContent = v + "% confidence";
+    confEl.className = "chip " + (v>=80 ? "good" : "mid");
+  }
+
+  const STAGE_LABEL = {
+    "loading tesseract core":"Starting engine",
+    "initializing tesseract":"Starting engine",
+    "loading language traineddata":"Loading language model",
+    "initializing api":"Preparing",
+    "recognizing text":"Reading text"
+  };
+
+  function onProgress(m){
+    if(!m || typeof m.progress !== "number") return;
+    const label = STAGE_LABEL[m.status] || m.status || "Working";
+    const pct = Math.round(m.progress*100);
+    bar.style.width = pct + "%";
+    setStatus(label + "… " + pct + "%");
+  }
+
+  async function run(){
+    if(busy || !blob) return;
+    if(typeof Tesseract === "undefined"){
+      setStatus("Couldn't load the recognition engine. Check your connection and reload.", true);
+      return;
+    }
+    busy = true;
+    runBtn.disabled = true;
+    stage.classList.add("scanning");
+    outDot.classList.add("live");
+    out.value = "";
+    setConfidence(null);
+    confEl.textContent = "reading…";
+    bar.style.width = "0%";
+    setStatus("Starting engine…");
+
+    try{
+      const lang = langSel.value;
+      const { data } = await Tesseract.recognize(blob, lang, { logger: onProgress });
+      const text = (data.text || "").replace(/\n{3,}/g,"\n\n").trim();
+      out.value = text;
+      if(text){
+        setConfidence(data.confidence);
+        setStatus("Done. Text is editable — tidy it up, then copy or save.");
+      }else{
+        setConfidence(null);
+        confEl.textContent = "no text found";
+        confEl.className = "chip";
+        setStatus("No readable text found. Try a sharper or higher-contrast image.");
+      }
+      updateCounts();
+    }catch(err){
+      console.error(err);
+      setStatus("Couldn't read that image — " + (err && err.message ? err.message : "unknown error") + ".", true);
+      confEl.textContent = "failed"; confEl.className="chip";
+    }finally{
+      busy = false;
+      runBtn.disabled = false;
+      stage.classList.remove("scanning");
+      outDot.classList.remove("live");
+      bar.style.width = "0%";
+    }
+  }
+
+  /* ---- events ---- */
+  dropzone.addEventListener("click", ()=>fileInput.click());
+  dropzone.addEventListener("keydown", e=>{
+    if(e.key==="Enter"||e.key===" "){ e.preventDefault(); fileInput.click(); }
+  });
+  fileInput.addEventListener("change", e=>{ if(e.target.files[0]) setImage(e.target.files[0]); });
+
+  ["dragenter","dragover"].forEach(ev=>
+    dropzone.addEventListener(ev, e=>{ e.preventDefault(); dropzone.classList.add("drag"); }));
+  ["dragleave","drop"].forEach(ev=>
+    dropzone.addEventListener(ev, e=>{ e.preventDefault(); dropzone.classList.remove("drag"); }));
+  dropzone.addEventListener("drop", e=>{
+    const f = e.dataTransfer.files[0];
+    if(f) setImage(f);
+  });
+  // allow drop onto the whole stage once an image exists
+  stage.addEventListener("dragover", e=>e.preventDefault());
+  stage.addEventListener("drop", e=>{
+    e.preventDefault();
+    const f = e.dataTransfer.files[0];
+    if(f) setImage(f);
+  });
+
+  document.addEventListener("paste", e=>{
+    const items = (e.clipboardData||{}).items || [];
+    for(const it of items){
+      if(it.type && it.type.indexOf("image")===0){
+        const f = it.getAsFile();
+        if(f){ setImage(f); flash("Image pasted from clipboard"); }
+        break;
+      }
+    }
+  });
+
+  runBtn.addEventListener("click", run);
+  langSel.addEventListener("change", ()=>{ if(blob && !busy) run(); });
+  out.addEventListener("input", updateCounts);
+
+  copyBtn.addEventListener("click", async ()=>{
+    try{ await navigator.clipboard.writeText(out.value); flash("Copied to clipboard"); }
+    catch(_){ out.select(); document.execCommand("copy"); flash("Copied"); }
+  });
+
+  dlBtn.addEventListener("click", ()=>{
+    const b = new Blob([out.value], {type:"text/plain;charset=utf-8"});
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(b);
+    a.download = "glyph-text.txt";
+    a.click();
+    setTimeout(()=>URL.revokeObjectURL(a.href), 1000);
+    flash("Saved glyph-text.txt");
+  });
+
+  updateCounts();
+})();
+</script>
+</body>
+</html>
